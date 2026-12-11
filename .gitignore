@@ -1,0 +1,35 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Environment
+.env
+.env.local
+.env.*.local
+.vscode/mcp.json
+
+# Python
+apps/ai-service/.venv/
+apps/ai-service/venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Expo / React Native
+apps/mobile/.expo/
+apps/mobile/dist/
+apps/mobile/web-build/
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.orig.*
+
+# Logs & Coverage
+logs/
+*.log
+coverage/
+.DS_Store
+Thumbs.db
