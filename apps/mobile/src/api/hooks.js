@@ -375,12 +375,12 @@ export function useLoginMutation() {
       return res.data.data;
     },
     onSuccess: async (data) => {
+      qc.clear();
       await setSession({
         user: data.user,
         accessToken: data.accessToken,
         refreshToken: data.refreshToken,
       });
-      await qc.invalidateQueries();
     },
   });
 }
@@ -395,17 +395,17 @@ export function useRegisterMutation() {
       return res.data.data;
     },
     onSuccess: async (data, variables) => {
+      qc.clear();
       await setSession({
         user: {
           ...data.user,
-          fullName: variables.fullName,
-          preferredLanguage: variables.preferredLanguage,
-          adaptiveMode: variables.adaptiveMode,
+          fullName: data.user?.fullName || variables.fullName,
+          preferredLanguage: data.user?.preferredLanguage || variables.preferredLanguage,
+          adaptiveMode: data.user?.adaptiveMode || variables.adaptiveMode,
         },
         accessToken: data.accessToken,
         refreshToken: data.refreshToken,
       });
-      await qc.invalidateQueries();
     },
   });
 }

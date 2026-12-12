@@ -1,6 +1,8 @@
+import { Platform } from 'react-native';
 import { create } from 'zustand';
 import { ADAPTIVE_MODES, SUPPORTED_LANGUAGES } from '@sahayakpay/contracts';
 import i18n from '../i18n';
+import { refreshAccessToken, registerSessionExpiredHandler } from '../api/client';
 import { clearTokens, loadTokens, saveTokens } from '../auth/tokenStorage';
 
 export const useAppStore = create((set, get) => ({
@@ -59,13 +61,41 @@ export const useAppStore = create((set, get) => ({
 
   hydrateSession: async () => {
     try {
-      const { accessToken } = await loadTokens();
+      const { accessToken, refreshToken } = await loadTokens();
+      if (accessToken) {
+        set({
+          isAuthenticated: true,
+          isHydrated: true,
+        });
+        return;
+      }
+
+      // On web, restore session silently via HttpOnly refresh cookie;
+      // on native, refresh if a refresh token exists without an access token.
+      if (Platform.OS === 'web' || refreshToken) {
+        const refreshed = await refreshAccessToken();
+        const nextLanguage = refreshed?.user?.preferredLanguage || get().preferredLanguage;
+        if (nextLanguage && nextLanguage !== i18n.language) {
+          i18n.changeLanguage(nextLanguage);
+        }
+        set({
+          user: refreshed?.user ?? get().user,
+          isAuthenticated: Boolean(refreshed?.accessToken),
+          preferredLanguage: nextLanguage,
+          adaptiveMode: refreshed?.user?.adaptiveMode || get().adaptiveMode,
+          isHydrated: true,
+        });
+        return;
+      }
+
       set({
-        isAuthenticated: Boolean(accessToken),
+        isAuthenticated: false,
         isHydrated: true,
       });
     } catch {
+      await clearTokens().catch(() => {});
       set({
+        user: null,
         isAuthenticated: false,
         isHydrated: true,
       });
@@ -81,3 +111,5 @@ export const useAppStore = create((set, get) => ({
     });
   },
 }));
+
+registerSessionExpiredHandler(() => useAppStore.getState().clearSession());

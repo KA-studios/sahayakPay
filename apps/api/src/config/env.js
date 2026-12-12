@@ -11,7 +11,7 @@ const envSchema = z.object({
   INTERNAL_AI_URL: z.string().url().default('http://localhost:8000'),
   INTERNAL_AI_KEY: z.string().default('dev-internal-ai-key'),
   X_ORIGIN_VERIFY: z.string().optional(),
-  CORS_ORIGINS: z.string().default('http://localhost:8081,http://localhost:19006'),
+  CORS_ORIGINS: z.string().default('http://localhost:8081,http://localhost:19006,http://127.0.0.1:8081,http://127.0.0.1:19006'),
 });
 
 export function loadEnv(source = process.env) {

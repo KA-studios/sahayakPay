@@ -1,10 +1,15 @@
 import { errorResponse } from '@sahayakpay/contracts';
 import { verifyAccessToken } from '../modules/auth/tokens.js';
 
+function isRedisReady(redis) {
+  return Boolean(redis) && (redis.status === undefined || redis.status === 'ready');
+}
+
 export function createAuthenticateMiddleware({ env, sequelize, redis }) {
   return async function authenticate(req, res, next) {
     const authHeader = req.headers.authorization || '';
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+    const match = typeof authHeader === 'string' ? authHeader.match(/^Bearer\s+(.+)$/i) : null;
+    const token = match ? match[1].trim() : null;
 
     if (!token) {
       return res.status(401).json(errorResponse('UNAUTHORIZED', 'Missing bearer token', null, req.requestId));
@@ -27,7 +32,7 @@ export function createAuthenticateMiddleware({ env, sequelize, redis }) {
     const cacheKey = `session:active:${sessionId}`;
     let isActive = null;
 
-    if (redis) {
+    if (isRedisReady(redis)) {
       try {
         const cached = await redis.get(cacheKey);
         if (cached === '1') isActive = true;
@@ -38,14 +43,20 @@ export function createAuthenticateMiddleware({ env, sequelize, redis }) {
     }
 
     if (isActive === null) {
-      const [rows] = await sequelize.query(
-        `SELECT id FROM user_sessions
-         WHERE id = :sessionId AND user_id = :userId
-           AND revoked_at IS NULL AND rotated_at IS NULL AND expires_at > NOW()`,
-        { replacements: { sessionId, userId } }
-      );
-      isActive = rows.length > 0;
-      if (redis) {
+      try {
+        const [rows] = await sequelize.query(
+          `SELECT s.id FROM user_sessions s
+           JOIN users u ON u.id = s.user_id
+           WHERE s.id = :sessionId AND s.user_id = :userId
+             AND u.status = 'ACTIVE'
+             AND s.revoked_at IS NULL AND s.rotated_at IS NULL AND s.expires_at > NOW()`,
+          { replacements: { sessionId, userId } }
+        );
+        isActive = rows.length > 0;
+      } catch (err) {
+        return next(err);
+      }
+      if (isRedisReady(redis)) {
         try {
           await redis.set(cacheKey, isActive ? '1' : '0', 'EX', 300);
         } catch {

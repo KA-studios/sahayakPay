@@ -14,8 +14,13 @@ function makeError(statusCode, code, message) {
   return err;
 }
 
+function isRedisReady(redis) {
+  return Boolean(redis) && (redis.status === undefined || redis.status === 'ready');
+}
+
 export async function registerUser({ sequelize, redis, env }, input) {
   const email = input.email.trim().toLowerCase();
+  const fullName = input.fullName.trim();
   const passwordHash = await hashPassword(input.password);
   const refreshToken = generateOpaqueRefreshToken();
   const refreshTokenHash = hashRefreshToken(refreshToken);
@@ -41,12 +46,19 @@ export async function registerUser({ sequelize, redis, env }, input) {
       {
         replacements: {
           userId: user.id,
-          fullName: input.fullName,
+          fullName,
           preferredLanguage: input.preferredLanguage,
           adaptiveMode: input.adaptiveMode,
         },
         transaction,
       }
+    );
+
+    await sequelize.query(
+      `INSERT INTO user_roles (user_id, role_id)
+       SELECT :userId, id FROM roles WHERE name = 'USER'
+       ON CONFLICT DO NOTHING`,
+      { replacements: { userId: user.id }, transaction }
     );
 
     const [[wallet]] = await sequelize.query(
@@ -97,10 +109,21 @@ export async function registerUser({ sequelize, redis, env }, input) {
       { replacements: { userId: user.id, familyId, refreshTokenHash }, transaction }
     );
 
-    return { user, sessionId: session.id, walletId: wallet.id, defaultAccountId: cashAccount.id };
+    return {
+      user: {
+        id: user.id,
+        email: user.email,
+        fullName,
+        preferredLanguage: input.preferredLanguage,
+        adaptiveMode: input.adaptiveMode,
+      },
+      sessionId: session.id,
+      walletId: wallet.id,
+      defaultAccountId: cashAccount.id,
+    };
   });
 
-  if (redis) {
+  if (isRedisReady(redis)) {
     try {
       await redis.set(`session:active:${result.sessionId}`, '1', 'EX', 300);
     } catch {
@@ -121,7 +144,11 @@ export async function registerUser({ sequelize, redis, env }, input) {
 export async function loginUser({ sequelize, redis, env }, input) {
   const email = input.email.trim().toLowerCase();
   const [users] = await sequelize.query(
-    `SELECT id, email, password_hash, status FROM users WHERE email = :email`,
+    `SELECT u.id, u.email, u.password_hash, u.status,
+            p.full_name, p.preferred_language, p.adaptive_mode
+     FROM users u
+     LEFT JOIN user_profiles p ON p.user_id = u.id
+     WHERE u.email = :email`,
     { replacements: { email } }
   );
 
@@ -133,6 +160,9 @@ export async function loginUser({ sequelize, redis, env }, input) {
   const valid = await verifyPassword(user.password_hash, input.password);
   if (!valid) {
     throw makeError(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
+  }
+  if (user.status !== 'ACTIVE') {
+    throw makeError(403, 'ACCOUNT_INACTIVE', 'Account is not active');
   }
 
   const refreshToken = generateOpaqueRefreshToken();
@@ -146,7 +176,7 @@ export async function loginUser({ sequelize, redis, env }, input) {
     { replacements: { userId: user.id, familyId, refreshTokenHash } }
   );
 
-  if (redis) {
+  if (isRedisReady(redis)) {
     try {
       await redis.set(`session:active:${session.id}`, '1', 'EX', 300);
     } catch {
@@ -155,7 +185,17 @@ export async function loginUser({ sequelize, redis, env }, input) {
   }
 
   const accessToken = signAccessToken({ userId: user.id, sessionId: session.id }, env);
-  return { user: { id: user.id, email: user.email }, accessToken, refreshToken };
+  return {
+    user: {
+      id: user.id,
+      email: user.email,
+      fullName: user.full_name ?? null,
+      preferredLanguage: user.preferred_language ?? 'hi-IN',
+      adaptiveMode: user.adaptive_mode ?? 'STANDARD',
+    },
+    accessToken,
+    refreshToken,
+  };
 }
 
 export async function refreshSession({ sequelize, redis, env }, refreshToken) {
@@ -169,8 +209,14 @@ export async function refreshSession({ sequelize, redis, env }, refreshToken) {
 
   const outcome = await sequelize.transaction(async (transaction) => {
     const [rows] = await sequelize.query(
-      `SELECT id, user_id, family_id, rotated_at, revoked_at, expires_at
-       FROM user_sessions WHERE refresh_token_hash = :tokenHash FOR UPDATE`,
+      `SELECT s.id, s.user_id, s.family_id, s.rotated_at, s.revoked_at, s.expires_at,
+              u.email, u.status AS user_status,
+              p.full_name, p.preferred_language, p.adaptive_mode
+       FROM user_sessions s
+       JOIN users u ON u.id = s.user_id
+       LEFT JOIN user_profiles p ON p.user_id = u.id
+       WHERE s.refresh_token_hash = :tokenHash
+       FOR UPDATE OF s`,
       { replacements: { tokenHash }, transaction }
     );
 
@@ -192,6 +238,16 @@ export async function refreshSession({ sequelize, redis, env }, refreshToken) {
       return { reused: true, revokedSessionIds: revokedRows.map((r) => r.id) };
     }
 
+    if (current.user_status !== 'ACTIVE') {
+      await sequelize.query(
+        `UPDATE user_sessions
+         SET revoked_at = NOW(), revoke_reason = 'ACCOUNT_INACTIVE', updated_at = NOW()
+         WHERE id = :id AND revoked_at IS NULL`,
+        { replacements: { id: current.id }, transaction }
+      );
+      return { inactive: true, sessionId: current.id };
+    }
+
     if (new Date(current.expires_at) <= new Date()) {
       throw makeError(401, 'REFRESH_TOKEN_EXPIRED', 'Refresh token has expired');
     }
@@ -208,11 +264,24 @@ export async function refreshSession({ sequelize, redis, env }, refreshToken) {
       { replacements: { userId: current.user_id, familyId: current.family_id, newTokenHash }, transaction }
     );
 
-    return { reused: false, oldSessionId: current.id, nextSessionId: nextSession.id, userId: current.user_id };
+    return {
+      reused: false,
+      inactive: false,
+      oldSessionId: current.id,
+      nextSessionId: nextSession.id,
+      userId: current.user_id,
+      user: {
+        id: current.user_id,
+        email: current.email,
+        fullName: current.full_name ?? null,
+        preferredLanguage: current.preferred_language ?? 'hi-IN',
+        adaptiveMode: current.adaptive_mode ?? 'STANDARD',
+      },
+    };
   });
 
   if (outcome.reused) {
-    if (redis) {
+    if (isRedisReady(redis)) {
       for (const sid of outcome.revokedSessionIds) {
         await redis.set(`session:active:${sid}`, '0', 'EX', 300).catch(() => {});
       }
@@ -220,13 +289,20 @@ export async function refreshSession({ sequelize, redis, env }, refreshToken) {
     throw makeError(401, 'TOKEN_REUSE_DETECTED', 'Refresh token reuse detected; session family revoked');
   }
 
-  if (redis) {
+  if (outcome.inactive) {
+    if (isRedisReady(redis)) {
+      await redis.set(`session:active:${outcome.sessionId}`, '0', 'EX', 300).catch(() => {});
+    }
+    throw makeError(403, 'ACCOUNT_INACTIVE', 'Account is not active');
+  }
+
+  if (isRedisReady(redis)) {
     await redis.set(`session:active:${outcome.oldSessionId}`, '0', 'EX', 300).catch(() => {});
     await redis.set(`session:active:${outcome.nextSessionId}`, '1', 'EX', 300).catch(() => {});
   }
 
   const accessToken = signAccessToken({ userId: outcome.userId, sessionId: outcome.nextSessionId }, env);
-  return { accessToken, refreshToken: newRefreshToken };
+  return { user: outcome.user, accessToken, refreshToken: newRefreshToken };
 }
 
 export async function logoutSession({ sequelize, redis }, { userId, sessionId }) {
@@ -236,7 +312,7 @@ export async function logoutSession({ sequelize, redis }, { userId, sessionId })
     { replacements: { sessionId, userId } }
   );
 
-  if (redis) {
+  if (isRedisReady(redis)) {
     await redis.set(`session:active:${sessionId}`, '0', 'EX', 300).catch(() => {});
   }
 }

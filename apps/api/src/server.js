@@ -8,7 +8,11 @@ import { dispatchPendingOutbox } from './modules/outbox/outbox.dispatcher.js';
 
 const env = loadEnv();
 const sequelize = createSequelize(env.DATABASE_URL);
-const redis = new Redis(env.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1 });
+const redis = new Redis(env.REDIS_URL, {
+  lazyConnect: true,
+  maxRetriesPerRequest: 1,
+  enableOfflineQueue: false,
+});
 
 async function start() {
   await sequelize.authenticate();
