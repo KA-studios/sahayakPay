@@ -40,14 +40,17 @@ describe('X-Origin-Verify Middleware', () => {
     }
   });
 
-  it('allows requests in development when X_ORIGIN_VERIFY is unset', () => {
-    const middleware = createOriginVerifyMiddleware({
-      env: { NODE_ENV: 'development' },
-    });
-    const next = vi.fn();
-    const res = createMockRes();
-    middleware({ path: '/api/v1/wallet', headers: {}, requestId: 'req-2' }, res, next);
-    expect(next).toHaveBeenCalledTimes(1);
+  it('allows requests in development even when X_ORIGIN_VERIFY is set or unset', () => {
+    for (const env of [
+      { NODE_ENV: 'development' },
+      { NODE_ENV: 'development', X_ORIGIN_VERIFY: 'super-secret' },
+    ]) {
+      const middleware = createOriginVerifyMiddleware({ env });
+      const next = vi.fn();
+      const res = createMockRes();
+      middleware({ path: '/api/v1/wallet', headers: {}, requestId: 'req-2' }, res, next);
+      expect(next).toHaveBeenCalledTimes(1);
+    }
   });
 
   it('fails closed (503) in production when X_ORIGIN_VERIFY is unset', () => {

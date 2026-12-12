@@ -10,8 +10,8 @@ function constantTimeEquals(a, b) {
 }
 
 /**
- * Enforces the Cloudflare-to-Render X-Origin-Verify shared secret header.
- * Health probes (/healthz, /readyz) bypass this check so platform healthchecks succeed.
+ * Enforces the Cloudflare-to-Render X-Origin-Verify shared secret header in production.
+ * Health probes (/healthz, /readyz) and non-production local development bypass this check.
  * In production, missing X_ORIGIN_VERIFY fails closed.
  *
  * @param {{ env: { NODE_ENV?: string, X_ORIGIN_VERIFY?: string } }} deps
@@ -22,17 +22,14 @@ export function createOriginVerifyMiddleware({ env }) {
   const isProd = env?.NODE_ENV === 'production';
 
   return function originVerify(req, res, next) {
-    if (HEALTH_PATHS.has(req.path)) {
+    if (HEALTH_PATHS.has(req.path) || !isProd) {
       return next();
     }
 
     if (!expectedSecret) {
-      if (isProd) {
-        return res
-          .status(503)
-          .json(errorResponse('ORIGIN_NOT_CONFIGURED', 'Origin verification is not configured', null, req.requestId));
-      }
-      return next();
+      return res
+        .status(503)
+        .json(errorResponse('ORIGIN_NOT_CONFIGURED', 'Origin verification is not configured', null, req.requestId));
     }
 
     const provided = req.headers['x-origin-verify'];
