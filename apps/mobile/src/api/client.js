@@ -4,7 +4,16 @@ import {
   getRefreshTokenSync,
   saveTokens,
 } from '../auth/tokenStorage';
-import { useAppStore } from '../store/useAppStore';
+
+let onSessionExpired = null;
+
+/**
+ * Registers a callback invoked when token refresh fails and the local session must be cleared.
+ * Avoids a circular import between apiClient and useAppStore.
+ */
+export function registerSessionExpiredHandler(handler) {
+  onSessionExpired = handler;
+}
 
 function resolveApiBaseUrl() {
   if (process.env.EXPO_PUBLIC_API_URL) {
@@ -58,7 +67,19 @@ async function performRefresh() {
     accessToken: data.accessToken,
     refreshToken: data.refreshToken ?? refreshToken,
   });
-  return data.accessToken;
+  return data;
+}
+
+/**
+ * Single-flight refresh helper shared by the 401 interceptor and startup session hydration.
+ */
+export function refreshAccessToken() {
+  if (!refreshPromise) {
+    refreshPromise = performRefresh().finally(() => {
+      refreshPromise = null;
+    });
+  }
+  return refreshPromise;
 }
 
 apiClient.interceptors.response.use(
@@ -77,17 +98,14 @@ apiClient.interceptors.response.use(
     ) {
       original._retry = true;
       try {
-        if (!refreshPromise) {
-          refreshPromise = performRefresh().finally(() => {
-            refreshPromise = null;
-          });
-        }
-        const nextAccessToken = await refreshPromise;
+        const refreshed = await refreshAccessToken();
         original.headers = original.headers || {};
-        original.headers.Authorization = `Bearer ${nextAccessToken}`;
+        original.headers.Authorization = `Bearer ${refreshed.accessToken}`;
         return apiClient(original);
       } catch (refreshError) {
-        await useAppStore.getState().clearSession();
+        if (onSessionExpired) {
+          await onSessionExpired();
+        }
         return Promise.reject(refreshError);
       }
     }

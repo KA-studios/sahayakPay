@@ -13,19 +13,23 @@ let memoryRefreshToken = null;
 
 export async function saveTokens({ accessToken, refreshToken }) {
   memoryAccessToken = accessToken ?? null;
-  memoryRefreshToken = refreshToken ?? null;
 
-  if (Platform.OS !== 'web') {
-    if (accessToken) {
-      await SecureStore.setItemAsync(ACCESS_TOKEN_KEY, accessToken);
-    } else {
-      await SecureStore.deleteItemAsync(ACCESS_TOKEN_KEY);
-    }
-    if (refreshToken) {
-      await SecureStore.setItemAsync(REFRESH_TOKEN_KEY, refreshToken);
-    } else {
-      await SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY);
-    }
+  if (Platform.OS === 'web') {
+    // On web, the refresh token is managed via an HttpOnly cookie (never JS storage).
+    memoryRefreshToken = null;
+    return;
+  }
+
+  memoryRefreshToken = refreshToken ?? null;
+  if (accessToken) {
+    await SecureStore.setItemAsync(ACCESS_TOKEN_KEY, accessToken);
+  } else {
+    await SecureStore.deleteItemAsync(ACCESS_TOKEN_KEY);
+  }
+  if (refreshToken) {
+    await SecureStore.setItemAsync(REFRESH_TOKEN_KEY, refreshToken);
+  } else {
+    await SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY);
   }
 }
 

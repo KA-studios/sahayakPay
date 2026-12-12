@@ -10,15 +10,15 @@ export const paiseStringSchema = z
   .refine((val) => BigInt(val) <= BigInt('9007199254740991'), 'Amount exceeds safe limit');
 
 export const registerSchema = z.object({
-  email: z.string().email().max(255),
+  email: z.string().trim().email().max(255),
   password: z.string().min(12).max(128),
-  fullName: z.string().min(1).max(120),
+  fullName: z.string().trim().min(1).max(120),
   preferredLanguage: z.nativeEnum(SUPPORTED_LANGUAGES).default(SUPPORTED_LANGUAGES.HI_IN),
   adaptiveMode: z.nativeEnum(ADAPTIVE_MODES).default(ADAPTIVE_MODES.STANDARD),
 });
 
 export const loginSchema = z.object({
-  email: z.string().email().max(255),
+  email: z.string().trim().email().max(255),
   password: z.string().min(1).max(128),
 });
 

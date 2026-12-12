@@ -12,13 +12,17 @@ export function createUsersAndAccountsRouter({ sequelize, authenticate }) {
 
   router.get('/users/me', authenticate, async (req, res, next) => {
     try {
-      const [[row]] = await sequelize.query(
+      const [rows] = await sequelize.query(
         `SELECT u.id, u.email, u.status, p.full_name, p.preferred_language, p.adaptive_mode
          FROM users u
-         JOIN user_profiles p ON p.user_id = u.id
+         LEFT JOIN user_profiles p ON p.user_id = u.id
          WHERE u.id = :userId`,
         { replacements: { userId: req.auth.userId } }
       );
+      if (rows.length === 0) {
+        return res.status(404).json(errorResponse('NOT_FOUND', 'User not found', null, req.requestId));
+      }
+      const row = rows[0];
       return res.json(
         okResponse(
           {
